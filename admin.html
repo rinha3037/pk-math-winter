@@ -321,9 +321,17 @@ function renderRows() {
   const list = filtered(), tb = $("tbody");
   $("rowCount").textContent = `${list.length}명`;
   if (!list.length) { tb.innerHTML = `<tr><td colspan="8" class="empty">${data.rows.length ? "조건에 맞는 신청자가 없습니다." : "아직 신청이 없습니다."}</td></tr>`; return; }
+  const cur = data.viewing === data.season.id, opts = data.season.classes;
+  const classCell = (r) => {
+    if (!cur) return esc(r.className);
+    const known = opts.some((c) => c.code === r.code);
+    return `<select data-f="class" class="cls-sel" aria-label="반 변경">` +
+      (known ? "" : `<option value="${esc(r.code)}" selected>${esc(r.className)}</option>`) +
+      opts.map((c) => `<option value="${esc(c.code)}" ${c.code === r.code ? "selected" : ""}>${esc(c.name)}</option>`).join("") + `</select>`;
+  };
   tb.innerHTML = list.map((r) => `
     <tr data-no="${esc(r.no)}" class="${r.status === "취소" ? "cancel" : ""}">
-      <td>${esc(r.no)}</td><td>${esc(r.at)}</td><td><b>${esc(r.name)}</b></td><td>${esc(r.className)}</td>
+      <td>${esc(r.no)}</td><td>${esc(r.at)}</td><td><b>${esc(r.name)}</b></td><td>${classCell(r)}</td>
       <td><select data-f="status" class="${{ "접수":"s-ok", "대기":"s-wait", "취소":"s-cancel" }[r.status] || ""}">${["접수","대기","취소"].map((v) => `<option ${v === r.status ? "selected" : ""}>${v}</option>`).join("")}</select></td>
       <td class="c"><input type="checkbox" data-f="notified" ${r.notified ? "checked" : ""} aria-label="결제안내"></td>
       <td class="c"><input type="checkbox" data-f="paid" ${r.paid ? "checked" : ""} aria-label="결제완료"></td>
@@ -334,6 +342,7 @@ function renderRows() {
 $("tbody").addEventListener("change", async (e) => {
   const el = e.target, f = el.dataset.f; if (!f) return;
   const no = el.closest("tr").dataset.no, row = data.rows.find((r) => r.no === no);
+  if (f === "class") return changeClass(el, row);
   const value = el.type === "checkbox" ? el.checked : el.value, prev = row[f];
   if (f === "status" && value === "접수" && prev !== "접수") {
     const c = classesFor().find((k) => k.code === row.code), n = data.rows.filter((r) => r.code === row.code && r.status === "접수").length;
@@ -343,6 +352,25 @@ $("tbody").addEventListener("change", async (e) => {
   const r = await call({ op:"update", seasonId:data.viewing, receiptNo:no, field:f, value }).catch(() => ({ ok:false, message:"저장하지 못했습니다." }));
   if (!r.ok) { row[f] = prev; render(); toast(r.message, true); } else toast("저장했습니다");
 });
+
+async function changeClass(el, row) {
+  const to = data.season.classes.find((c) => c.code === el.value);
+  if (!to || to.code === row.code) return;
+  const lines = [`${row.name} 학생의 반을 바꿀까요?`, `${row.className} → ${to.name}`];
+  if (row.status === "접수") {
+    const n = data.rows.filter((r) => r.code === to.code && r.status === "접수").length;
+    if (n >= to.capacity) lines.push("", `⚠️ ${to.name}은 이미 정원(${to.capacity}명)이 찼습니다. 바꾸면 정원을 넘게 됩니다.`);
+  }
+  if (row.price !== to.price) lines.push("", `수강료가 ${man(row.price)} → ${man(to.price)}으로 바뀝니다.` + (row.paid ? " 이미 결제완료된 학생이니 차액을 확인해 주세요." : ""));
+  if (!confirm(lines.join("\n"))) { el.value = row.code; return; }
+  const prev = { code: row.code, className: row.className, price: row.price };
+  Object.assign(row, { code: to.code, className: to.name, price: to.price }); render();
+  const r = await call({ op:"update", seasonId:data.viewing, receiptNo:row.no, field:"class", value:to.code }).catch(() => ({ ok:false, message:"저장하지 못했습니다." }));
+  if (!r.ok) {
+    Object.assign(row, prev); render();
+    toast(r.message === "수정할 수 없는 항목입니다." ? "구글 Apps Script 코드를 새 버전으로 바꿔야 반 변경이 됩니다 (SETUP.md 6번)" : r.message, true);
+  } else toast(`${row.name} → ${to.name} 변경했습니다`);
+}
 
 $("statusSeg").addEventListener("click", (e) => {
   const b = e.target.closest("button"); if (!b) return;

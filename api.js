@@ -92,6 +92,13 @@ window.PK = (function () {
         if (b.op === "update") {
           const r = rows(d, b.seasonId || s.id).find((x) => x.no === String(b.receiptNo));
           if (!r) return bad("해당 신청을 찾을 수 없습니다.");
+          if (b.field === "class") {
+            if ((b.seasonId || s.id) !== s.id) return bad("지난 시즌 신청은 반을 바꿀 수 없습니다.");
+            const cls = s.classes.find((k) => k.code === b.value);
+            if (!cls) return bad("없는 반입니다.");
+            Object.assign(r, { code: cls.code, className: cls.name, price: cls.price }); save(d);
+            return later({ ok: true, className: cls.name, price: cls.price });
+          }
           const f = { status: "status", notified: "notified", paid: "paid", memo: "memo" }[b.field];
           if (!f) return bad("수정할 수 없는 항목입니다.");
           r[f] = b.value; save(d); return later({ ok: true });

@@ -243,6 +243,7 @@ function dashboard_(seasonId) {
 
 function update_(b) {
   var id = b.seasonId || season_().id;
+  if (b.field === 'class') return changeClass_(id, b.receiptNo, b.value);
   var col = { status: C['상태'], notified: C['결제안내'], paid: C['결제완료'], memo: C['관리자 메모'] }[b.field];
   if (!col) return bad_('수정할 수 없는 항목입니다.');
   var v = b.value;
@@ -257,6 +258,23 @@ function update_(b) {
     if (!r) return bad_('해당 신청을 찾을 수 없습니다.');
     sheet_(id).getRange(r.rowIndex, col).setValue(v);
     return { ok: true };
+  } finally { lock.releaseLock(); }
+}
+
+/** 반 변경: 반코드·반 이름·수강료를 새 반으로 바꿉니다. 상태·결제 체크·메모는 그대로 둡니다. */
+function changeClass_(id, receiptNo, code) {
+  var s = season_();
+  if (id !== s.id) return bad_('지난 시즌 신청은 반을 바꿀 수 없습니다.');
+  var cls = s.classes.filter(function (c) { return c.code === code; })[0];
+  if (!cls) return bad_('없는 반입니다.');
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) return { ok: false, error: 'busy', message: '잠시 후 다시 시도해 주세요.' };
+  try {
+    var r = rows_(id).filter(function (x) { return x.no === String(receiptNo); })[0];
+    if (!r) return bad_('해당 신청을 찾을 수 없습니다.');
+    var sh = sheet_(id);
+    sh.getRange(r.rowIndex, C['반코드'], 1, 3).setValues([[cls.code, cls.name, cls.price]]);
+    return { ok: true, className: cls.name, price: cls.price };
   } finally { lock.releaseLock(); }
 }
 
