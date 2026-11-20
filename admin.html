@@ -366,10 +366,30 @@ async function changeClass(el, row) {
   const prev = { code: row.code, className: row.className, price: row.price };
   Object.assign(row, { code: to.code, className: to.name, price: to.price }); render();
   const r = await call({ op:"update", seasonId:data.viewing, receiptNo:row.no, field:"class", value:to.code }).catch(() => ({ ok:false, message:"저장하지 못했습니다." }));
-  if (!r.ok) {
-    Object.assign(row, prev); render();
-    toast(r.message === "수정할 수 없는 항목입니다." ? "구글 Apps Script 코드를 새 버전으로 바꿔야 반 변경이 됩니다 (SETUP.md 6번)" : r.message, true);
-  } else toast(`${row.name} → ${to.name} 변경했습니다`);
+  if (r.ok) return toast(`${row.name} → ${to.name} 변경했습니다`);
+  Object.assign(row, prev); render();
+  if (r.message !== "수정할 수 없는 항목입니다.") return toast(r.message, true);
+  // 서버가 예전 버전이면: 기존 신청을 취소하고 새 반으로 다시 접수한 뒤 결제 체크·메모를 옮깁니다.
+  await moveByReapply(row, to);
+}
+
+async function moveByReapply(row, to) {
+  const upd = (no, field, value) => call({ op:"update", seasonId:data.viewing, receiptNo:no, field, value });
+  const fail = (m) => { toast(m || "반을 바꾸지 못했습니다. 잠시 후 다시 시도해 주세요.", true); load(data.viewing); };
+  try {
+    const c1 = await upd(row.no, "status", "취소");
+    if (!c1.ok) return fail(c1.message);
+    const a = await PK.apply({ classCode: to.code, studentName: row.name, agree: true, website: "" });
+    if (!a.ok) { await upd(row.no, "status", row.status); return fail(a.message); }
+    const memo = `반 변경: ${row.className} → ${to.name} (기존 접수번호 ${row.no})` + (row.memo ? ` / ${row.memo}` : "");
+    await upd(row.no, "memo", `반 변경 → ${to.name} (새 접수번호 ${a.receiptNo})` + (row.memo ? ` / ${row.memo}` : ""));
+    await upd(a.receiptNo, "memo", memo);
+    if (row.notified) await upd(a.receiptNo, "notified", true);
+    if (row.paid) await upd(a.receiptNo, "paid", true);
+    if (row.status === "대기" && a.status === "접수") await upd(a.receiptNo, "status", "대기");
+    toast(`${row.name} → ${to.name} 변경했습니다` + (a.status === "대기" ? " (정원이 차서 대기로 접수)" : ""));
+  } catch { return fail(); }
+  load(data.viewing);
 }
 
 $("statusSeg").addEventListener("click", (e) => {
